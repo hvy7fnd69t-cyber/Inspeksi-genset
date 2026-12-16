@@ -1,52 +1,162 @@
-// Tempel seluruh kode ini di Google Apps Script (lihat panduan).
-const KODE = "GANTI-KODE-AKSES";          // ganti dengan kode rahasia untuk petugas
-const NAMA_SHEET = "Inspeksi";
-const NAMA_FOLDER = "Foto Inspeksi Genset";
-
-function out(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-}
-function getSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  return ss.getSheetByName(NAMA_SHEET) || ss.insertSheet(NAMA_SHEET);
-}
-function getFolder() {
-  const it = DriveApp.getFoldersByName(NAMA_FOLDER);
-  return it.hasNext() ? it.next() : DriveApp.createFolder(NAMA_FOLDER);
-}
-function aman(v) {            // cegah isi sel dibaca sebagai rumus
-  v = (v === null || v === undefined) ? "" : String(v);
-  return /^[=+\-@]/.test(v) ? "'" + v : v;
-}
-
-function doPost(e) {
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(20000);
-    const d = JSON.parse(e.postData.contents);
-    if (d.kode !== KODE) return out({ ok: false, error: "Kode akses salah." });
-    const folder = getFolder();
-    const links = [];
-    (d.fotos || []).slice(0, 8).forEach(function (f, i) {
-      const blob = Utilities.newBlob(Utilities.base64Decode(f.data), "image/jpeg", "genset_" + Date.now() + "_" + (i + 1) + ".jpg");
-      const file = folder.createFile(blob);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-      links.push((f.cap ? String(f.cap).replace(/\s+/g, " ") + ": " : "") + file.getUrl());
-    });
-    const sh = getSheet();
-    if (sh.getLastRow() === 0) sh.appendRow(d.header.map(aman));
-    sh.appendRow(d.row.map(aman).concat([links.join("\n")]));
-    return out({ ok: true });
-  } catch (err) {
-    return out({ ok: false, error: String(err) });
-  } finally {
-    try { lock.releaseLock(); } catch (x) {}
-  }
-}
-
-function doGet(e) {
-  if (!e.parameter || e.parameter.kode !== KODE) return out({ ok: false, error: "Kode akses salah." });
-  const v = getSheet().getDataRange().getDisplayValues();
-  if (v.length < 2) return out({ ok: true, header: v[0] || [], rows: [] });
-  return out({ ok: true, header: v[0], rows: v.slice(1).slice(-1000).reverse() });
-}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form Inspeksi Genset Kawasan</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--tx:#1b2430;--mut:#5d6b7c;--bd:#d5dce5;--pri:#1f4e78;--on:#fff;--ok:#2e7d32;--okbg:#e4f3e5;--no:#b3261e;--nobg:#fbe5e3;--inp:#fffbea}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12171d;--card:#1b222b;--tx:#e8edf3;--mut:#9aa7b6;--bd:#33404f;--pri:#6aa6d9;--on:#0c1218;--ok:#7bd37f;--okbg:#1d3320;--no:#ff8a80;--nobg:#3b1f1d;--inp:#262b1c}}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+main{max-width:720px;margin:0 auto;padding:14px 14px 40px}
+h1{font-size:20px;margin:6px 0 2px}h2{font-size:15px;margin:0 0 10px;color:var(--pri)}
+.sub{color:var(--mut);font-size:13px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 3px}
+input,select,textarea{width:100%;font:inherit;color:var(--tx);background:var(--inp);border:1px solid var(--bd);border-radius:8px;padding:9px 10px}
+textarea{min-height:70px;resize:vertical}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.grp{font-size:13px;font-weight:700;color:var(--mut);margin:14px 0 4px}
+.it{border-top:1px solid var(--bd);padding:8px 0}.it .t{margin-bottom:6px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;padding:8px;border:1px solid var(--bd);background:transparent;color:var(--tx);border-radius:8px;font:inherit;cursor:pointer}
+.seg button.on-ok{background:var(--okbg);color:var(--ok);border-color:var(--ok);font-weight:700}
+.seg button.on-no{background:var(--nobg);color:var(--no);border-color:var(--no);font-weight:700}
+.it input.note{margin-top:6px}
+.btn{width:100%;padding:12px;border:0;border-radius:10px;background:var(--pri);color:var(--on);font:inherit;font-weight:700;cursor:pointer}
+.btn.alt{background:transparent;color:var(--pri);border:1px solid var(--pri);font-weight:600}
+.btn.sm{width:auto;padding:8px 16px}.btn:disabled{opacity:.55}
+.ph{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:10px}
+.ph div{border:1px solid var(--bd);border-radius:8px;padding:6px;position:relative}
+.ph img{width:100%;height:90px;object-fit:cover;border-radius:6px;display:block}
+.ph input{margin-top:5px;padding:5px 7px;font-size:12px}
+.ph .x{position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.65);color:#fff;cursor:pointer}
+.msg{padding:10px 12px;border-radius:8px;margin:10px 0;font-size:14px}
+.msg.err{background:var(--nobg);color:var(--no)}.msg.ok{background:var(--okbg);color:var(--ok)}
+.bad{outline:2px solid var(--no)}
+.rec{border-top:1px solid var(--bd);padding:10px 0;font-size:14px}
+.rec b{display:block}.rec small{color:var(--mut)}.rec a{color:var(--pri);margin-right:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Form Inspeksi Genset Kawasan</h1>
+<p class="sub">Setiap petugas mengisi data diri sendiri pada tiap inspeksi. Kolom bertanda * wajib diisi.</p>
+<div id="view-form">
+ <div class="card"><h2>Kode akses</h2>
+  <label>Kode akses dari admin *</label><input id="kode" type="password" autocomplete="off"></div>
+ <div class="card"><h2>1. Data petugas</h2>
+  <label>Nama lengkap *</label><input id="p_nama" autocomplete="off">
+  <div class="g2"><div><label>Jabatan *</label><input id="p_jab" autocomplete="off"></div>
+  <div><label>Perusahaan / divisi</label><input id="p_div" autocomplete="off"></div></div>
+ </div>
+ <div class="card"><h2>2. Data genset</h2>
+  <div class="g2"><div><label>Kawasan / lokasi *</label><input id="g_lok"></div>
+  <div><label>ID / No. genset *</label><input id="g_id"></div></div>
+  <div class="g2"><div><label>Merk / tipe</label><input id="g_tipe"></div>
+  <div><label>Kapasitas (kVA)</label><input id="g_kva" inputmode="decimal"></div></div>
+  <div class="g2"><div><label>Hour meter awal</label><input id="g_hm1" inputmode="decimal"></div>
+  <div><label>Hour meter akhir</label><input id="g_hm2" inputmode="decimal"></div></div>
+ </div>
+ <div class="card"><h2>3. Daftar pengecekan</h2><div id="chk"></div></div>
+ <div class="card"><h2>4. Uji operasi (running test)</h2><div class="g2" id="tes"></div></div>
+ <div class="card"><h2>5. Dokumentasi kondisi genset</h2>
+  <p class="sub">Foto unit, panel, level oli/BBM, dan bagian bermasalah (maks. 8 foto).</p>
+  <input id="file" type="file" accept="image/*" capture="environment" multiple class="hide">
+  <button class="btn alt" id="addph" type="button">Ambil / pilih foto</button>
+  <div class="ph" id="ph"></div>
+  <label>Catatan kondisi / temuan</label><textarea id="cat"></textarea>
+  <label>Status akhir genset *</label>
+  <select id="stat"><option value="">Pilih…</option><option>Siap operasi</option><option>Siap operasi dengan catatan</option><option>Perlu perbaikan / tidak layak operasi</option></select>
+ </div>
+ <div id="err"></div>
+ <button class="btn" id="send" type="button">Kirim hasil inspeksi</button>
+ <p style="text-align:center;margin-top:14px"><button class="btn alt sm" id="torek" type="button">Lihat rekap inspeksi</button></p>
+</div>
+<div id="view-rek" class="hide">
+ <div class="row"><button class="btn alt sm" id="tofrm" type="button">Kembali ke form</button>
+ <button class="btn sm" id="dl" type="button">Unduh semua data (CSV / Excel)</button></div>
+ <div id="dlmsg"></div>
+ <div class="card"><h2>Rekap inspeksi</h2><p class="sub" id="cnt"></p><div id="rek">Memuat…</div></div>
+</div>
+</main>
+<script>
+// === PENGATURAN: tempel URL Web App dari Google Apps Script di antara tanda kutip ===
+const API="PASTE_URL_APPS_SCRIPT_DI_SINI";
+// =====================================================================================
+const CHK=[["Visual dan lingkungan",["Ruang genset bersih, ventilasi baik","Tidak ada kebocoran oli / solar / air","Saluran pembuangan gas (knalpot) baik","APAR berlaku dan rambu K3 terpasang"]],
+["Mesin (engine)",["Level dan kondisi oli pelumas","Level air radiator / coolant","BBM tangki utama dan harian cukup","Filter udara, oli, solar baik","Fan belt dan selang baik"]],
+["Kelistrikan",["Tegangan dan kondisi aki / terminal","Panel ATS / AMF dan kabel baik","Mode panel pada posisi AUTO"]],
+["Indikator dan proteksi",["Tidak ada alarm / error aktif","Tombol emergency stop berfungsi","Pengaman (suhu, tekanan oli, overspeed) normal"]]];
+const TES=[["ats","Waktu transfer ATS (detik)"],["vrs","Tegangan R-S (V)"],["vst","Tegangan S-T (V)"],["vrt","Tegangan R-T (V)"],["frek","Frekuensi (Hz)"],["kw","Beban (kW)"],["suhu","Suhu mesin (°C)"],["oli","Tekanan oli (bar/psi)"],["lama","Lama running (menit)"]];
+const LAB=[];CHK.forEach(([g,it],gi)=>it.forEach((t,ii)=>LAB.push([gi+"-"+ii,t])));
+const HEAD=["Waktu","Nama petugas","Jabatan","Perusahaan/divisi","Kawasan","ID genset","Merk/tipe","Kapasitas (kVA)","Hour meter awal","Hour meter akhir"];
+LAB.forEach(([k,t])=>HEAD.push(t,"Catatan: "+t));
+TES.forEach(([k,l])=>HEAD.push(l));HEAD.push("Suara/getaran","Status akhir","Catatan kondisi","Jumlah foto","Link foto");
+const $=id=>document.getElementById(id);
+const el=(t,p={},...k)=>{const e=document.createElement(t);for(const a in p){if(a==="class")e.className=p[a];else if(a.startsWith("on"))e[a]=p[a];else e.setAttribute(a,p[a]);}k.flat().forEach(x=>e.append(x));return e;};
+const ans={};let photos=[];
+try{$("kode").value=localStorage.getItem("kode")||"";}catch(e){}
+CHK.forEach(([g,items],gi)=>{$("chk").append(el("div",{class:"grp"},g));items.forEach((t,ii)=>{
+ const k=gi+"-"+ii,note=el("input",{class:"note hide",placeholder:"Jelaskan temuan"});
+ const bo=el("button",{type:"button"},"OK"),bn=el("button",{type:"button"},"Tidak OK");
+ const set=v=>{ans[k]={s:v,n:""};note.value="";bo.className=v==="OK"?"on-ok":"";bn.className=v==="Tidak OK"?"on-no":"";note.classList.toggle("hide",v!=="Tidak OK");wrap.classList.remove("bad");};
+ bo.onclick=()=>set("OK");bn.onclick=()=>set("Tidak OK");note.oninput=()=>{ans[k].n=note.value};
+ const wrap=el("div",{class:"it","data-k":k},el("div",{class:"t"},t),el("div",{class:"seg"},bo,bn),note);$("chk").append(wrap);});});
+TES.forEach(([k,l])=>{$("tes").append(el("div",{},el("label",{},l),el("input",{id:"t_"+k,inputmode:"decimal"})));});
+$("tes").append(el("div",{},el("label",{},"Suara / getaran"),el("select",{id:"t_sg"},el("option",{value:""},"Pilih…"),el("option",{},"Normal"),el("option",{},"Abnormal"))));
+function compress(f){return new Promise((res,rej)=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const s=Math.min(1,1280/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",.7));};im.onerror=()=>rej(new Error("gagal"));im.src=u;});}
+function drawPh(){const box=$("ph");box.replaceChildren();photos.forEach((p,i)=>{const cap=el("input",{placeholder:"Keterangan foto",value:p.cap});cap.oninput=()=>{p.cap=cap.value};
+ box.append(el("div",{},el("img",{src:p.url,alt:"Foto "+(i+1)}),el("button",{class:"x",type:"button","aria-label":"Hapus foto",onclick:()=>{photos.splice(i,1);drawPh();}},"×"),cap));});}
+$("addph").onclick=()=>$("file").click();
+$("file").onchange=async e=>{for(const f of [...e.target.files]){if(photos.length>=8)break;try{photos.push({url:await compress(f),cap:""});}catch(x){}}e.target.value="";drawPh();};
+const val=id=>$(id).value.trim();
+function msg(t,c){$("err").replaceChildren(el("div",{class:"msg "+c},t));}
+$("send").onclick=async()=>{
+ $("err").replaceChildren();document.querySelectorAll(".bad").forEach(x=>x.classList.remove("bad"));
+ let first=null;["kode","p_nama","p_jab","g_lok","g_id","stat"].forEach(i=>{if(!val(i)){$(i).classList.add("bad");first=first||$(i);}});
+ document.querySelectorAll(".it").forEach(w=>{if(!ans[w.dataset.k]){w.classList.add("bad");first=first||w;}});
+ if(first){first.scrollIntoView({block:"center"});return msg("Lengkapi kolom yang ditandai merah.","err");}
+ if(API.startsWith("PASTE"))return msg("Alamat penyimpanan (API) belum diisi di index.html.","err");
+ $("send").disabled=true;$("send").textContent="Mengirim…";
+ try{
+  const row=[new Date().toLocaleString("id-ID"),val("p_nama"),val("p_jab"),val("p_div"),val("g_lok"),val("g_id"),val("g_tipe"),val("g_kva"),val("g_hm1"),val("g_hm2")];
+  LAB.forEach(([k])=>row.push(ans[k].s,ans[k].n));
+  TES.forEach(([k])=>row.push(val("t_"+k)));row.push(val("t_sg"),val("stat"),val("cat"),photos.length);
+  const r=await fetch(API,{method:"POST",body:JSON.stringify({kode:val("kode"),header:HEAD,row,fotos:photos.map(p=>({data:p.url.split(",")[1],cap:p.cap}))})});
+  const j=await r.json();if(!j.ok)throw new Error(j.error||"gagal");
+  try{localStorage.setItem("kode",val("kode"));}catch(e){}
+  $("view-form").replaceChildren(el("div",{class:"card"},el("h2",{},"Terima kasih"),el("div",{class:"msg ok"},"Hasil inspeksi berhasil dikirim."),el("button",{class:"btn",onclick:()=>location.reload()},"Isi inspeksi baru")));
+  scrollTo(0,0);
+ }catch(e){$("send").disabled=false;$("send").textContent="Kirim hasil inspeksi";msg("Gagal mengirim: "+((e&&e.message)||"periksa koneksi lalu coba lagi."),"err");}
+};
+// rekap
+let DATA={header:[],rows:[]};
+function show(v){$("view-form").classList.toggle("hide",v!=="form");$("view-rek").classList.toggle("hide",v!=="rek");scrollTo(0,0);}
+$("tofrm").onclick=()=>show("form");
+$("torek").onclick=async()=>{
+ if(!val("kode")){$("kode").classList.add("bad");$("kode").scrollIntoView({block:"center"});return msg("Isi kode akses lebih dulu.","err");}
+ $("err").replaceChildren();show("rek");$("rek").textContent="Memuat…";$("dlmsg").replaceChildren();
+ try{const r=await fetch(API+"?kode="+encodeURIComponent(val("kode")));const j=await r.json();if(!j.ok)throw new Error(j.error);
+  DATA=j;try{localStorage.setItem("kode",val("kode"));}catch(e){}renderRek();
+ }catch(e){$("rek").textContent="Rekap tidak dapat dimuat: "+((e&&e.message)||"periksa koneksi.");}};
+function renderRek(){const b=$("rek"),H=DATA.header,ix=n=>H.indexOf(n);b.replaceChildren();
+ $("cnt").textContent=DATA.rows.length+" inspeksi tersimpan (ditampilkan 50 terbaru; unduhan memuat semuanya)";
+ if(!DATA.rows.length){b.textContent="Belum ada data inspeksi.";return;}
+ DATA.rows.slice(0,50).forEach(r=>{const g=n=>r[ix(n)]||"-";let no=0;H.forEach((h,i)=>{if(r[i]==="Tidak OK")no++;});
+  const ln=el("div",{});(String(r[ix("Link foto")]||"").match(/https:\/\/\S+/g)||[]).forEach((u,i)=>{if(/^https:\/\/(drive|docs)\.google\.com\//.test(u))ln.append(el("a",{href:u,target:"_blank",rel:"noopener"},"Foto "+(i+1)));});
+  b.append(el("div",{class:"rec"},el("b",{},g("ID genset")+" · "+g("Kawasan")),el("small",{},g("Waktu")+" · "+g("Nama petugas")+" ("+g("Jabatan")+")"),
+   el("div",{},"Status: "+g("Status akhir")+" · Item Tidak OK: "+no),r[ix("Catatan kondisi")]?el("div",{},"Catatan: "+r[ix("Catatan kondisi")]):"",ln));});}
+function toCsv(rows){const q=v=>{v=v==null?"":String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"';};return rows.map(r=>r.map(q).join(",")).join("\r\n");}
+$("dl").onclick=()=>{
+ if(!DATA.rows.length)return $("dlmsg").replaceChildren(el("div",{class:"msg err"},"Belum ada data untuk diunduh."));
+ const blob=new Blob(["\ufeff"+toCsv([DATA.header].concat(DATA.rows))],{type:"text/csv;charset=utf-8"});
+ const a=el("a",{href:URL.createObjectURL(blob),download:"inspeksi-genset-"+new Date().toISOString().slice(0,10)+".csv"});
+ document.body.append(a);a.click();a.remove();
+ $("dlmsg").replaceChildren(el("div",{class:"msg ok"},"Data diunduh. Buka file CSV dengan Excel."));};
+</script>
+</body>
+</html>
