@@ -1,19 +1,52 @@
+// Tempel seluruh kode ini di Google Apps Script (lihat panduan).
+const KODE = "GANTI-KODE-AKSES";          // ganti dengan kode rahasia untuk petugas
+const NAMA_SHEET = "Inspeksi";
+const NAMA_FOLDER = "Foto Inspeksi Genset";
 
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Inspeksi Genset</title>
-</head>
-<body>
+function out(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+function getSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  return ss.getSheetByName(NAMA_SHEET) || ss.insertSheet(NAMA_SHEET);
+}
+function getFolder() {
+  const it = DriveApp.getFoldersByName(NAMA_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(NAMA_FOLDER);
+}
+function aman(v) {            // cegah isi sel dibaca sebagai rumus
+  v = (v === null || v === undefined) ? "" : String(v);
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
+}
 
-  <h1>Inspeksi Genset</h1>
-  <p>Aplikasi inspeksi genset berhasil dibuka.</p>
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000);
+    const d = JSON.parse(e.postData.contents);
+    if (d.kode !== KODE) return out({ ok: false, error: "Kode akses salah." });
+    const folder = getFolder();
+    const links = [];
+    (d.fotos || []).slice(0, 8).forEach(function (f, i) {
+      const blob = Utilities.newBlob(Utilities.base64Decode(f.data), "image/jpeg", "genset_" + Date.now() + "_" + (i + 1) + ".jpg");
+      const file = folder.createFile(blob);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      links.push((f.cap ? String(f.cap).replace(/\s+/g, " ") + ": " : "") + file.getUrl());
+    });
+    const sh = getSheet();
+    if (sh.getLastRow() === 0) sh.appendRow(d.header.map(aman));
+    sh.appendRow(d.row.map(aman).concat([links.join("\n")]));
+    return out({ ok: true });
+  } catch (err) {
+    return out({ ok: false, error: String(err) });
+  } finally {
+    try { lock.releaseLock(); } catch (x) {}
+  }
+}
 
-  <script>
-    const API="https://script.google.com/macros/s/AKfycbxCC8wkhUM88Jr1weI9OgKDlw_8zHykCMHvA_6xDRhjlOm3xb7P-aD4yE1MXlmKL-Eo/exec";
-  </script>
-
-</body>
-</html>
+function doGet(e) {
+  if (!e.parameter || e.parameter.kode !== KODE) return out({ ok: false, error: "Kode akses salah." });
+  const v = getSheet().getDataRange().getDisplayValues();
+  if (v.length < 2) return out({ ok: true, header: v[0] || [], rows: [] });
+  return out({ ok: true, header: v[0], rows: v.slice(1).slice(-1000).reverse() });
+}
